@@ -29,6 +29,31 @@
   let playerId = null;
   let gameSlug = null;
   let initialized = false;
+  const inIframe = window.parent !== window;
+
+  // ---- MoWISE postMessage bridge ----
+  // When running inside MoWISE iframe, forward scores to parent
+  const notifyParent = (type, payload) => {
+    if (inIframe) {
+      window.parent.postMessage({
+        type: type,
+        payload: payload,
+        source: 'mowise-game'
+      }, '*');
+    }
+  };
+
+  // Listen for INIT_GAME from MoWISE parent
+  if (inIframe) {
+    window.addEventListener('message', (e) => {
+      if (e.data && e.data.source === 'mowise-parent' && e.data.type === 'INIT_GAME') {
+        // Parent wants to override gameId
+        if (e.data.payload && e.data.payload.gameId) {
+          gameSlug = e.data.payload.gameId;
+        }
+      }
+    });
+  }
 
   // ---- Supabase REST helpers ----
   const headers = () => ({
@@ -281,6 +306,8 @@
         renderWidget(updated);
         initialized = true;
       }
+      // Notify MoWISE parent that game is ready
+      notifyParent('GAME_READY', { gameId: slug, version: '2.0' });
     },
 
     /**
@@ -367,13 +394,25 @@
       // Update widget
       renderWidget(updatedPlayer);
 
+      // Forward to MoWISE parent via postMessage
+      notifyParent('GAME_COMPLETE', {
+        gameId: gameSlug,
+        score: score,
+        accuracy: total > 0 ? Math.round((correct / total) * 100) : null,
+        timeSpent: durationSeconds || null,
+        xpEarned: xpEarned,
+        coinsEarned: coinsEarned,
+        completed: true,
+        metadata: { correct, total, maxCombo, grade }
+      });
+
       return { xpEarned, newLevel, achievements: newAchievements, player: updatedPlayer };
     },
 
     /**
      * Report a wrong answer for cross-game review.
      */
-    reportWrong: async function ({ question, correct, playerAnswer } = {}) {
+    reportWrong: async function ({ question, correct: correctAnswer, playerAnswer } = {}) {
       if (!playerId || !gameSlug) return;
 
       // Upsert: increment wrong_count if exists
@@ -392,7 +431,7 @@
           player_id: playerId,
           game_slug: gameSlug,
           question_text: question,
-          correct_answer: correct,
+          correct_answer: correctAnswer,
           player_answer: playerAnswer
         });
       }
