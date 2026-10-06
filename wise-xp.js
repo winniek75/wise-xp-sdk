@@ -78,18 +78,55 @@
   };
 
   // ---- Player management ----
+  // URLパラメータからプレイヤー名を取得
+  const getPlayerParam = () => {
+    try {
+      const p = new URLSearchParams(window.location.search).get('player');
+      return p ? p.trim() : null;
+    } catch { return null; }
+  };
+
   const getOrCreatePlayer = async () => {
-    // Check localStorage for existing player ID
+    const paramName = getPlayerParam();
+
+    // ?player= がある場合: その名前のプレイヤーを検索/作成
+    if (paramName) {
+      // まず同名プレイヤーを検索
+      const existing = await api('players', 'GET', null, `?display_name=eq.${encodeURIComponent(paramName)}&select=*&limit=1`);
+      if (existing && existing.length > 0) {
+        playerId = existing[0].id;
+        localStorage.setItem(STORAGE_KEY, playerId);
+        return existing[0];
+      }
+      // なければその名前で新規作成
+      const emojis = ['🐥', '🐱', '🐶', '🐼', '🐰', '🐻', '🐧', '🦊'];
+      const result = await api('players', 'POST', {
+        display_name: paramName,
+        avatar_emoji: emojis[Math.floor(Math.random() * emojis.length)]
+      });
+      if (result && result.length > 0) {
+        playerId = result[0].id;
+        localStorage.setItem(STORAGE_KEY, playerId);
+        return result[0];
+      }
+    }
+
+    // 従来のフロー: localStorageのIDから復元
     const stored = localStorage.getItem(STORAGE_KEY);
     if (stored) {
       const rows = await api('players', 'GET', null, `?id=eq.${stored}&select=*`);
       if (rows && rows.length > 0) {
         playerId = stored;
+        // ?player= で名前が変わっていたら更新
+        if (paramName && rows[0].display_name !== paramName) {
+          await api('players', 'PATCH', { display_name: paramName }, `?id=eq.${stored}`);
+          rows[0].display_name = paramName;
+        }
         return rows[0];
       }
     }
 
-    // Create new player
+    // 新規作成（ランダム名）
     const names = ['ひよこ', 'こねこ', 'こいぬ', 'パンダ', 'うさぎ', 'くま', 'ペンギン', 'きつね'];
     const emojis = ['🐥', '🐱', '🐶', '🐼', '🐰', '🐻', '🐧', '🦊'];
     const idx = Math.floor(Math.random() * names.length);
