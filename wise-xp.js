@@ -13,6 +13,7 @@
  *
  *   // Report wrong answer
  *   await WiseXP.reportWrong({ question: '"apple" means?', correct: 'apple', playerAnswer: 'orange' });
+ *   WiseXP.reportAnswer({ item: 'w:5:apple', correct: true });   // 1問ごとの記録
  *
  *   // Get player stats
  *   const stats = await WiseXP.getStats();
@@ -90,6 +91,26 @@
     const text = await res.text();
     return text ? JSON.parse(text) : null;
   };
+
+  // ---- 1問ごとの記録（どの項目・どの単語を、正解したか） ----
+  // reportAnswer で受け取った記録をためておき、まとめて answer_events に送る。
+  // 20件たまったとき・5秒ごと・reportGame のとき・ページを閉じるときに送る。
+  const answerQueue = [];
+  const flushAnswers = (keepalive = false) => {
+    if (!playerId || !gameSlug || answerQueue.length === 0) return Promise.resolve();
+    const rows = answerQueue.splice(0, answerQueue.length).map((a) => ({ player_id: playerId, game_slug: gameSlug, ...a }));
+    return fetch(`${SUPABASE_URL}/rest/v1/answer_events`, {
+      method: 'POST',
+      headers: { ...headers(), 'Prefer': 'return=minimal' },
+      body: JSON.stringify(rows),
+      keepalive
+    }).then((res) => {
+      if (!res.ok) res.text().then((t) => console.error('[WiseXP] answer_events error', t));
+    }).catch((e) => console.error('[WiseXP] answer_events error', e));
+  };
+  setInterval(() => { flushAnswers(); }, 5000);
+  window.addEventListener('pagehide', () => { flushAnswers(true); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushAnswers(true); });
 
   // ---- Player management ----
   // URLパラメータからプレイヤー名を取得
@@ -373,6 +394,8 @@
       const active = takeActiveSeconds();
       const duration = active > 0 ? active : Math.min(Number(durationSeconds) || 0, (Number(total) || 0) * 20);
 
+      await flushAnswers();
+
       // Insert game session
       await api('game_sessions', 'POST', {
         player_id: playerId,
@@ -461,6 +484,17 @@
       });
 
       return { xpEarned, newLevel, achievements: newAchievements, player: updatedPlayer };
+    },
+
+    /**
+     * 1問ごとの答えを記録する（保護者・先生の画面の「覚えた単語・項目」に使う）。
+     * item は項目のキー。例：単語 'w:5:apple'、フォニックスの音 'ph:sh'、つづり 'sp:ai'、文法 'gr:g5-be'。
+     * @param {{ item: string, correct: boolean }} answer
+     */
+    reportAnswer: function ({ item, correct } = {}) {
+      if (!item) return;
+      answerQueue.push({ item: String(item).slice(0, 120), correct: !!correct });
+      if (answerQueue.length >= 20) flushAnswers();
     },
 
     /**
