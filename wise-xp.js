@@ -231,7 +231,7 @@
   };
 
   // ---- XP Status Widget ----
-  const renderWidget = (player) => {
+  let renderWidget = (player) => {
     injectMobileCSS();
     const isMobile = window.innerWidth <= 768;
     let widget = document.getElementById('wise-xp-widget');
