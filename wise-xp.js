@@ -55,6 +55,20 @@
     });
   }
 
+  // ---- 実際に解いていた時間（アクティブ時間） ----
+  // 画面が見えていて、最後のタップ・クリック・キー入力から20秒以内の時間だけを1秒ずつ数える。
+  // 開いたまま放っておいた時間や、別のタブを見ている時間は数えない。
+  const IDLE_LIMIT_MS = 20000;
+  let lastInput = 0;
+  let activeSec = 0;
+  const markInput = () => { lastInput = Date.now(); };
+  ['pointerdown', 'keydown', 'touchstart'].forEach((ev) =>
+    window.addEventListener(ev, markInput, { capture: true, passive: true }));
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && Date.now() - lastInput < IDLE_LIMIT_MS) activeSec++;
+  }, 1000);
+  const takeActiveSeconds = () => { const s = activeSec; activeSec = 0; return s; };
+
   // ---- Supabase REST helpers ----
   const headers = () => ({
     'Content-Type': 'application/json',
@@ -355,6 +369,9 @@
       if (!playerId || !gameSlug) { console.warn('[WiseXP] Not initialized'); return null; }
 
       const xpEarned = score;
+      // 前回の記録から今までの「実際に解いていた時間」。測れなかったとき（0秒）だけ、ゲームが渡した値を使う（1問20秒まで）。
+      const active = takeActiveSeconds();
+      const duration = active > 0 ? active : Math.min(Number(durationSeconds) || 0, (Number(total) || 0) * 20);
 
       // Insert game session
       await api('game_sessions', 'POST', {
@@ -366,7 +383,7 @@
         correct_count: correct,
         total_questions: total,
         max_combo: maxCombo,
-        duration_seconds: durationSeconds
+        duration_seconds: duration
       });
 
       // Update player stats
