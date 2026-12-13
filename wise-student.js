@@ -30,14 +30,35 @@
   function del(k, kind) { try { var s = store(kind); if (s) s.removeItem(k); } catch (e) { /* 何もしない */ } delete mem[k]; }
 
   // ---- ログインのようす ----
+  // トップページでは、ページ自身の Supabase クライアント（sb）からログイン状態を直接もらう。
+  // Cookie やサイトデータを止めている端末では localStorage にログイン情報が残らないため。
+  var live = null, liveOn = false, hooked = false;
+  function toSess(v) {
+    if (!v || !v.access_token || !v.user) return null;
+    return { token: v.access_token, email: v.user.email || '', exp: (v.expires_at || 0) * 1000 };
+  }
+  function hookPage() {
+    if (hooked) return;
+    var c = null;
+    try { c = (typeof sb !== 'undefined' && sb && sb.auth && typeof sb.auth.onAuthStateChange === 'function') ? sb : null; } catch (e) { c = null; }
+    if (!c) return;
+    hooked = true;
+    try {
+      // この中では Supabase の機能を呼ばない（呼ぶと固まることがある）。値を控えて、あとで描き直すだけ
+      c.auth.onAuthStateChange(function (ev, session) {
+        live = toSess(session); liveOn = true;
+        setTimeout(tick, 0);
+      });
+    } catch (e) { hooked = false; }
+  }
   function readSession() {
+    if (liveOn) return live;
     try {
       var raw = get(AUTH_KEY);
       if (!raw) return null;
       var v = JSON.parse(raw);
       if (v && v.currentSession) v = v.currentSession;
-      if (!v || !v.access_token || !v.user) return null;
-      return { token: v.access_token, email: v.user.email || '', exp: (v.expires_at || 0) * 1000 };
+      return toSess(v);
     } catch (e) { return null; }
   }
   function current() {
@@ -123,7 +144,12 @@
       chip.appendChild(button('', 'ちがう人', function () { forget(); del(LATER_KEY, 's'); tick(); }));
     } else if (mode === 'pick') {
       chip.appendChild(el('span', '', '🙂 だれかな？'));
-      chip.appendChild(button('', 'なまえをえらぶ', function () { del(LATER_KEY, 's'); tick(); }));
+      chip.appendChild(button('', 'なまえをえらぶ', function () {
+        del(LATER_KEY, 's');
+        var s = readSession();
+        if (s) openPicker(s, true);
+        tick();
+      }));
     } else {
       chip.appendChild(el('span', '', '🙂 だれかな？'));
       var a = el('a', '', 'なまえをえらぶ');
@@ -138,10 +164,11 @@
   var back = null, roster = null, rosterAt = 0, loading = false, failAt = 0, failToken = '';
   function closePicker() { if (back) { back.remove(); back = null; } }
 
-  function openPicker(sess) {
+  function openPicker(sess, byHand) {
     if (back || loading) return;
+    if (byHand) { failAt = 0; failToken = ''; }
     // 名簿は5分おぼえておく
-    if (roster && Date.now() - rosterAt < 300000) return drawNames(sess);
+    if (roster && Date.now() - rosterAt < 300000 && roster.students.length) return drawNames(sess);
     // うまくいかなかったあとは、すぐにはくり返さない。
     // ログインが切れている（401）ときは、ログインしなおすまで待つ。ほかの失敗は1分おく。
     if (failAt && (failToken ? failToken === sess.token : Date.now() - failAt < 60000)) return;
@@ -150,14 +177,24 @@
       loading = false;
       if (r.status !== 200 || !r.data.students) {
         failAt = Date.now(); failToken = r.status === 401 ? sess.token : '';
+        if (byHand) drawTrouble(sess, 'S' + r.status);
+        tick();
         return;
       }
       failAt = 0; failToken = '';
       roster = r.data; rosterAt = Date.now();
       // まだ名簿に誕生日が入っていないあいだは、何も出さない
-      if (!roster.students.length) { set(LATER_KEY, 'empty', 's'); return; }
+      if (!roster.students.length) {
+        set(LATER_KEY, 'empty', 's');
+        if (byHand) drawTrouble(sess, 'E0');
+        return;
+      }
       if (!current() && readSession()) drawNames(sess);
-    }).catch(function () { loading = false; failAt = Date.now(); failToken = ''; });
+    }).catch(function () {
+      loading = false; failAt = Date.now(); failToken = '';
+      if (byHand) drawTrouble(sess, 'N0');
+      tick();
+    });
   }
 
   function frame() {
@@ -260,6 +297,18 @@
     });
   }
 
+  function drawTrouble(sess, code) {
+    var card = frame();
+    card.appendChild(el('h2', 'wst-h', code === 'E0' ? 'まだ なまえが ないよ' : 'めいぼを よみこめなかったよ'));
+    card.appendChild(el('p', 'wst-p', code === 'E0'
+      ? 'せんせいが なまえと たんじょうびを とうろくすると、ここに でてくるよ。'
+      : 'ページを ひらきなおして、もういちど ログインしてみてね。なおらないときは せんせいに つたえてね。（' + code + '）'));
+    var foot = el('div', 'wst-foot');
+    foot.appendChild(el('span', 'wst-l', ''));
+    foot.appendChild(button('wst-l', 'とじる', function () { set(LATER_KEY, '1', 's'); closePicker(); tick(); }));
+    card.appendChild(foot);
+  }
+
   function drawLocked(sess, s, min) {
     var card = frame();
     card.appendChild(el('h2', 'wst-h', 'すこし おやすみ'));
@@ -301,6 +350,7 @@
   // ---- いまのようすに合わせて出しわける ----
   function tick() {
     if (!document.body) return;
+    hookPage();
     var sess = readSession();
     var isStudent = !!sess && sess.email === STUDENT_EMAIL;
     var cur = current();
@@ -317,14 +367,9 @@
     }
     if (back) { hideChip(); return; }
     var fresh = sess.exp > Date.now() + 10000;
-    if (get(LATER_KEY, 's')) {
-      // 名簿がまだ空のときは名札も出さない
-      if (get(LATER_KEY, 's') === 'empty') hideChip();
-      else showChip(fresh ? 'pick' : 'home');
-      return;
-    }
-    if (fresh) { hideChip(); openPicker(sess); }
-    else if (window.location.pathname !== '/') showChip('home');
+    // まだ名前をえらんでいない生徒には、いつも名札を出しておく（押すと名前えらびが開く）
+    showChip(fresh || window.location.pathname === '/' ? 'pick' : 'home');
+    if (fresh && !get(LATER_KEY, 's')) openPicker(sess);
   }
 
   window.WiseStudent = { current: current, gameUrl: gameUrl, refresh: tick };
