@@ -27,6 +27,18 @@
   const STORAGE_KEY = 'wise_xp_player_id';
   const XP_PER_LEVEL = 500;
 
+  // 学習ホームで名前をえらんだ生徒が来たとき（?wsp=記録先のID）は、その生徒の記録として続ける。
+  // ゲームが始まる前に入れかえ、住所欄からは消しておく。
+  try {
+    const u = new URL(window.location.href);
+    const wsp = u.searchParams.get('wsp');
+    if (wsp !== null) {
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wsp)) localStorage.setItem(STORAGE_KEY, wsp.toLowerCase());
+      u.searchParams.delete('wsp');
+      window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash);
+    }
+  } catch (e) { /* 使えない環境では何もしない */ }
+
   let playerId = null;
   let gameSlug = null;
   let initialized = false;
