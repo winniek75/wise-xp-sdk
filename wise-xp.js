@@ -27,15 +27,18 @@
   const STORAGE_KEY = 'wise_xp_player_id';
   const XP_PER_LEVEL = 500;
 
+  let handoffId = null;
   // 学習ホームで名前をえらんだ生徒が来たとき（?wsp=記録先のID）は、その生徒の記録として続ける。
   // ゲームが始まる前に入れかえ、住所欄からは消しておく。
   try {
     const u = new URL(window.location.href);
     const wsp = u.searchParams.get('wsp');
     if (wsp !== null) {
-      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wsp)) localStorage.setItem(STORAGE_KEY, wsp.toLowerCase());
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(wsp)) handoffId = wsp.toLowerCase();
       u.searchParams.delete('wsp');
       window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash);
+      // 保存できない端末でも、このページのあいだは handoffId で本人の記録として続ける
+      if (handoffId) localStorage.setItem(STORAGE_KEY, handoffId);
     }
   } catch (e) { /* 使えない環境では何もしない */ }
 
@@ -159,7 +162,8 @@
     }
 
     // 従来のフロー: localStorageのIDから復元
-    const stored = localStorage.getItem(STORAGE_KEY);
+    let stored = handoffId;
+    if (!stored) { try { stored = localStorage.getItem(STORAGE_KEY); } catch (e) { stored = null; } }
     if (stored) {
       const rows = await api('players', 'GET', null, `?id=eq.${stored}&select=*`);
       if (rows && rows.length > 0) {
