@@ -135,22 +135,29 @@
   function hideChip() { if (chip) { chip.remove(); chip = null; chipKey = ''; } }
 
   // ---- 名前えらびの画面 ----
-  var back = null, roster = null, rosterAt = 0, loading = false;
+  var back = null, roster = null, rosterAt = 0, loading = false, failAt = 0, failToken = '';
   function closePicker() { if (back) { back.remove(); back = null; } }
 
   function openPicker(sess) {
     if (back || loading) return;
     // 名簿は5分おぼえておく
     if (roster && Date.now() - rosterAt < 300000) return drawNames(sess);
+    // うまくいかなかったあとは、すぐにはくり返さない。
+    // ログインが切れている（401）ときは、ログインしなおすまで待つ。ほかの失敗は1分おく。
+    if (failAt && (failToken ? failToken === sess.token : Date.now() - failAt < 60000)) return;
     loading = true;
     api({ action: 'student', op: 'roster', jwt: sess.token }).then(function (r) {
       loading = false;
-      if (r.status !== 200 || !r.data.students) return;
+      if (r.status !== 200 || !r.data.students) {
+        failAt = Date.now(); failToken = r.status === 401 ? sess.token : '';
+        return;
+      }
+      failAt = 0; failToken = '';
       roster = r.data; rosterAt = Date.now();
       // まだ名簿に誕生日が入っていないあいだは、何も出さない
       if (!roster.students.length) { set(LATER_KEY, 'empty', 's'); return; }
       if (!current() && readSession()) drawNames(sess);
-    }).catch(function () { loading = false; });
+    }).catch(function () { loading = false; failAt = Date.now(); failToken = ''; });
   }
 
   function frame() {
