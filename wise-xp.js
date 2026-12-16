@@ -71,6 +71,21 @@
     });
   }
 
+  // ---- オンラインレッスン部屋 ----
+  // レッスン部屋（wise-englishclub.com/lesson/）の中に開かれたときだけ、画面共有の部品 wise-live.js を読み込む。
+  // ふつうに開いたときは読み込まない。wise-live.js は部屋のページから合図が来るまで何も送らない。
+  if (inIframe && !root.__wiseLive) {
+    try {
+      const cs = document.currentScript && document.currentScript.src;
+      const liveSrc = cs && /wise-xp\.js(\?.*)?$/.test(cs)
+        ? cs.replace(/wise-xp\.js(\?.*)?$/, 'wise-live.js')
+        : 'https://cdn.jsdelivr.net/gh/winniek75/wise-xp-sdk@main/wise-live.js';
+      const s = document.createElement('script');
+      s.src = liveSrc; s.async = true;
+      (document.head || document.documentElement).appendChild(s);
+    } catch (e) { /* 読み込めなくてもゲームはそのまま動く */ }
+  }
+
   // ---- 実際に解いていた時間（アクティブ時間） ----
   // 画面が見えていて、最後のタップ・クリック・キー入力から20秒以内の時間だけを1秒ずつ数える。
   // 開いたまま放っておいた時間や、別のタブを見ている時間は数えない。
