@@ -392,8 +392,13 @@
   }
 
   // ---- いまのようすに合わせて出しわける ----
+  // 先生・保護者・お申し込みのページでは、生徒の名前えらびを出さない
+  var NO_PICKER = /^\/(?:learn\/)?(?:teachers|mypage|prints|tokushoho|parent|admin|auth)(?:\/|$)/;
+  function noPicker() { return NO_PICKER.test(window.location.pathname); }
+
   function tick() {
     if (!document.body) return;
+    if (noPicker()) { closePicker(); hideChip(); return; }
     hookPage();
     var sess = readSession();
     var isStudent = !!sess && sess.email === STUDENT_EMAIL;
@@ -428,7 +433,7 @@
   // 先生が配るリンク（?class=コード）で開いたら、コードを入れた状態で始める
   try {
     var qs = new URLSearchParams(window.location.search).get('class');
-    if (qs && !(current() && current().via === 'code' && current().code === qs.toUpperCase())) {
+    if (qs && !noPicker() && !(current() && current().via === 'code' && current().code === qs.toUpperCase())) {
       var startCode = function () { openCode(qs); };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startCode); else startCode();
     }
