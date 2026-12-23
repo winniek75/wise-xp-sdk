@@ -1,7 +1,7 @@
 /**
  * WISE 生徒えらび（wise-student.js）
  *
- * 教室の共通パスワードでログインしたあと、自分の名前をひらがなで入れて、
+ * 教室の共通パスワードでログインしたあと、自分の下の名前をひらがなで入れて（苗字つきでも通る）、
  * 誕生日（月・日）をえらぶ。名簿と合えば、その端末の学習記録が本人のものになる。
  *
  * - 名簿と照合はサーバー（learning-report）だけが持つ。名簿の一覧も誕生日も、このページには届かない。
@@ -188,12 +188,12 @@
   function drawName(sess, message) {
     var card = frame();
     card.appendChild(el('h2', 'wst-h', 'だれが べんきょうする？'));
-    card.appendChild(el('p', 'wst-p', 'じぶんの なまえを ひらがなで いれてね'));
+    card.appendChild(el('p', 'wst-p', 'したの なまえだけ ひらがなで いれてね'));
     var form = el('form');
     var input = el('input', 'wst-in');
     input.type = 'text';
     input.value = typed;
-    input.placeholder = 'れい：わいず はなこ';
+    input.placeholder = 'れい：ゆい';
     input.maxLength = 40;
     input.setAttribute('autocomplete', 'off');
     input.setAttribute('autocapitalize', 'off');
@@ -274,6 +274,8 @@
         setTimeout(function () { closePicker(); tick(); }, 1100);
       } else if (r.status === 401 && r.data.error === 'nomatch') {
         drawName(sess, 'なまえか たんじょうびが ちがうみたい。もういちど やってみよう');
+      } else if (r.status === 409) {
+        drawName(sess, 'おなじ なまえと たんじょうびの ひとが いるよ。せんせいに きいてね');
       } else if (r.status === 429) {
         drawLocked(sess, r.data.error === 'too_many' ? 60 : (r.data.wait_min || 10));
       } else if (r.status === 401) {
