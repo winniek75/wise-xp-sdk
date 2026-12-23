@@ -1,8 +1,9 @@
 /**
  * WISE 生徒えらび（wise-student.js）
  *
- * 教室の共通パスワードでログインしたあと、自分の下の名前をひらがなで入れて（苗字つきでも通る）、
- * 誕生日（月・日）をえらぶ。名簿と合えば、その端末の学習記録が本人のものになる。
+ * 教室の共通パスワードでログインしたあと（WISE教室）、または先生の「教室コード」（6文字）を入れたあと（講師プランの先生の生徒）、
+ * 自分の下の名前をひらがなで入れて（苗字つきでも通る）、誕生日（月・日）をえらぶ。名簿と合えば、その端末の学習記録が本人のものになる。
+ * 教室コードは ?class=コード のリンクで開いても入る。WiseStudent.openCode() でも開ける。
  *
  * - 名簿と照合はサーバー（learning-report）だけが持つ。名簿の一覧も誕生日も、このページには届かない。
  * - えらんだ生徒は localStorage の wise_student に、記録先は wise_xp_player_id に入る。
@@ -144,7 +145,7 @@
     chipKey = key;
     if (mode === 'who') {
       chip.appendChild(el('span', '', '🙂 ' + name + ' さん'));
-      chip.appendChild(button('', 'ちがう人', function () { forget(); del(LATER_KEY, 's'); tick(); }));
+      chip.appendChild(button('', 'ちがう人', function () { var c = current(); forget(); del(LATER_KEY, 's'); if (c && c.via === 'code') openCode(c.code); tick(); }));
     } else if (mode === 'pick') {
       chip.appendChild(el('span', '', '🙂 だれかな？'));
       chip.appendChild(button('', 'なまえをいれる', function () {
@@ -215,9 +216,58 @@
     card.appendChild(form);
     card.appendChild(msg);
     var foot = el('div', 'wst-foot');
-    foot.appendChild(el('span', 'wst-l', ''));
+    if (sess.code) foot.appendChild(button('wst-l', '← コードを いれなおす', function () { typed = ''; drawCode(''); }));
+    else foot.appendChild(el('span', 'wst-l', ''));
     foot.appendChild(button('wst-l', 'あとで いれる', function () { set(LATER_KEY, '1', 's'); closePicker(); tick(); }));
     card.appendChild(foot);
+    setTimeout(function () { try { input.focus(); } catch (e) { /* 何もしない */ } }, 0);
+  }
+
+  /** 教室コード（先生ごとの6文字）を入れる画面 */
+  function drawCode(message, value) {
+    var card = frame();
+    card.appendChild(el('h2', 'wst-h', 'きょうしつコードを いれてね'));
+    card.appendChild(el('p', 'wst-p', 'せんせいに おしえてもらった 6もじ'));
+    var form = el('form');
+    var input = el('input', 'wst-in');
+    input.type = 'text';
+    input.value = value || '';
+    input.placeholder = 'れい：K7M4QP';
+    input.maxLength = 8;
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('autocapitalize', 'characters');
+    input.setAttribute('spellcheck', 'false');
+    input.setAttribute('aria-label', 'きょうしつコード（6もじ）');
+    input.style.letterSpacing = '.2em';
+    form.appendChild(input);
+    var go = el('button', 'wst-b wst-go', 'つぎへ →');
+    go.type = 'submit';
+    form.appendChild(go);
+    var msg = el('p', 'wst-msg', message || '');
+    msg.setAttribute('role', 'status');
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (busy) return;
+      var v = (input.value.normalize ? input.value.normalize('NFKC') : input.value).toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (v.length !== 6) { msg.textContent = '6もじ いれてね'; input.focus(); return; }
+      busy = true; go.disabled = true;
+      msg.className = 'wst-msg'; msg.textContent = 'たしかめているよ…';
+      api({ action: 'student', op: 'code', code: v }).then(function (r) {
+        busy = false;
+        if (r.status === 200) { typed = ''; drawName({ code: v }, ''); }
+        else if (r.status === 429) drawLocked({ code: v }, 60);
+        else drawCode(r.status === 404 ? 'コードが ちがうみたい。せんせいに きいてね' : 'うまく つながらなかったよ（S' + r.status + '）', v);
+      }).catch(function () { busy = false; drawCode('うまく つながらなかったよ。もういちど やってみてね', v); });
+    });
+    card.appendChild(form);
+    card.appendChild(msg);
+    var foot = el('div', 'wst-foot');
+    foot.appendChild(el('span', 'wst-p', ''));
+    foot.appendChild(button('wst-l', 'とじる', function () { closePicker(); tick(); }));
+    card.appendChild(foot);
+    var note = el('p', 'wst-p', 'WISE教室の せいとは、いつもの きょうしつパスワードで はいってね');
+    note.style.cssText = 'font-size:12px;margin:12px 0 0;color:#4B5563';
+    card.appendChild(note);
     setTimeout(function () { try { input.focus(); } catch (e) { /* 何もしない */ } }, 0);
   }
 
@@ -258,14 +308,17 @@
     for (var i = 0; i < btns.length; i++) btns[i].disabled = true;
     msg.className = 'wst-msg';
     msg.textContent = 'たしかめているよ…';
-    var live = readSession() || sess;
     var mmdd = ('0' + month).slice(-2) + ('0' + day).slice(-2);
-    api({ action: 'student', op: 'find', jwt: live.token, name: name, mmdd: mmdd }).then(function (r) {
+    var body = { action: 'student', op: 'find', name: name, mmdd: mmdd };
+    if (sess.code) body.code = sess.code; else body.jwt = (readSession() || sess).token;
+    api(body).then(function (r) {
       busy = false;
       if (r.status === 200 && r.data.student && UUID.test(r.data.student.player_id)) {
         var st = r.data.student;
         typed = '';
-        set(STUDENT_KEY, JSON.stringify({ id: st.id, name: st.name, player_id: st.player_id }));
+        var saved = { id: st.id, name: st.name, player_id: st.player_id };
+        if (sess.code) { saved.via = 'code'; saved.code = sess.code; }
+        set(STUDENT_KEY, JSON.stringify(saved));
         set(PLAYER_KEY, st.player_id);
         del(LATER_KEY, 's');
         msg.className = 'wst-msg ok';
@@ -278,6 +331,8 @@
         drawName(sess, 'おなじ なまえと たんじょうびの ひとが いるよ。せんせいに きいてね');
       } else if (r.status === 429) {
         drawLocked(sess, r.data.error === 'too_many' ? 60 : (r.data.wait_min || 10));
+      } else if (r.status === 404 && sess.code) {
+        drawCode('コードが ちがうみたい。せんせいに きいてね');
       } else if (r.status === 401) {
         drawName(sess, 'ログインが きれたみたい。ページを ひらきなおしてね');
       } else {
@@ -297,6 +352,10 @@
     foot.appendChild(button('wst-l', '← なまえを いれなおす', function () { drawName(sess, ''); }));
     foot.appendChild(button('wst-l', 'とじる', function () { set(LATER_KEY, '1', 's'); closePicker(); tick(); }));
     card.appendChild(foot);
+  }
+  function openCode(code) {
+    var v = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    drawCode('', v);
   }
 
   // ---- 別ドメインのゲームへ、だれの記録かを引きつぐ ----
@@ -335,6 +394,12 @@
     var sess = readSession();
     var isStudent = !!sess && sess.email === STUDENT_EMAIL;
     var cur = current();
+    // 教室コードで入った生徒は、ログインしていなくても そのまま
+    if (cur && cur.via === 'code') {
+      if (get(PLAYER_KEY) !== cur.player_id) set(PLAYER_KEY, cur.player_id);
+      if (!back) showChip('who', cur.name);
+      return;
+    }
     if (!isStudent) {
       // ログアウトしたら、次の人の記録がまざらないように忘れる
       if (cur) forget();
@@ -353,7 +418,15 @@
     if (fresh && !get(LATER_KEY, 's')) openPicker(sess);
   }
 
-  window.WiseStudent = { current: current, gameUrl: gameUrl, refresh: tick };
+  window.WiseStudent = { current: current, gameUrl: gameUrl, refresh: tick, openCode: openCode };
+  // 先生が配るリンク（?class=コード）で開いたら、コードを入れた状態で始める
+  try {
+    var qs = new URLSearchParams(window.location.search).get('class');
+    if (qs && !(current() && current().via === 'code' && current().code === qs.toUpperCase())) {
+      var startCode = function () { openCode(qs); };
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startCode); else startCode();
+    }
+  } catch (e) { /* 古いブラウザ */ }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tick);
   else tick();
   setInterval(tick, 1500);
