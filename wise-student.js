@@ -87,7 +87,7 @@
     '.wst-back{position:fixed;inset:0;z-index:2147483000;background:rgba(30,27,75,.55);display:flex;align-items:center;justify-content:center;padding:16px;font-family:"Hiragino Maru Gothic ProN","Zen Maru Gothic","M PLUS Rounded 1c","Hiragino Sans",sans-serif;-webkit-text-size-adjust:100%}' +
     '.wst-card{background:#FFFBEB;color:#1E1B4B;width:100%;max-width:520px;max-height:92vh;overflow:auto;border:4px solid #1E1B4B;border-radius:26px;box-shadow:0 8px 0 #1E1B4B;padding:22px 18px 18px;box-sizing:border-box}' +
     '.wst-card *{box-sizing:border-box}' +
-    '.wst-h{font-size:24px;font-weight:900;margin:0 0 4px;text-align:center;line-height:1.35}' +
+    '.wst-h{font-size:24px;font-weight:900;margin:0 0 4px;text-align:center;line-height:1.35;word-break:keep-all}' +
     '.wst-p{font-size:15px;font-weight:700;margin:0 0 14px;text-align:center;color:#4338CA;line-height:1.6}' +
     '.wst-cls{font-size:13px;font-weight:900;color:#fff;background:#1E1B4B;display:inline-block;border-radius:999px;padding:3px 12px;margin:12px 0 8px}' +
     '.wst-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}' +
@@ -165,7 +165,7 @@
   function hideChip() { if (chip) { chip.remove(); chip = null; chipKey = ''; } }
 
   // ---- 名前を入れる画面 ----
-  var back = null, busy = false, typed = '';
+  var back = null, busy = false, typed = '', codeMode = false;
   function closePicker() { if (back) { back.remove(); back = null; } }
 
   function openPicker(sess, byHand) {
@@ -187,6 +187,7 @@
   }
 
   function drawName(sess, message) {
+    codeMode = !!sess.code;
     var card = frame();
     card.appendChild(el('h2', 'wst-h', 'だれが べんきょうする？'));
     card.appendChild(el('p', 'wst-p', 'したの なまえだけ ひらがなで いれてね'));
@@ -225,6 +226,7 @@
 
   /** 教室コード（先生ごとの6文字）を入れる画面 */
   function drawCode(message, value) {
+    codeMode = true;
     var card = frame();
     card.appendChild(el('h2', 'wst-h', 'きょうしつコードを いれてね'));
     card.appendChild(el('p', 'wst-p', 'せんせいに おしえてもらった 6もじ'));
@@ -272,6 +274,7 @@
   }
 
   function drawBirthday(sess, name, month, message) {
+    codeMode = !!sess.code;
     var card = frame();
     card.appendChild(el('h2', 'wst-h', name + ' さん'));
     card.appendChild(el('p', 'wst-p', month ? 'たんじょうびは なんにち？' : 'たんじょうびは なんがつ？'));
@@ -345,6 +348,7 @@
   }
 
   function drawLocked(sess, min) {
+    codeMode = !!sess.code;
     var card = frame();
     card.appendChild(el('h2', 'wst-h', 'すこし おやすみ'));
     card.appendChild(el('p', 'wst-p', 'まちがいが つづいたので、あと ' + min + ' ぷんくらい まってね。わからないときは せんせいに きいてね。'));
@@ -403,7 +407,9 @@
     if (!isStudent) {
       // ログアウトしたら、次の人の記録がまざらないように忘れる
       if (cur) forget();
-      closePicker(); hideChip();
+      // 教室コードで入っているとちゅうの画面は、とじない
+      if (!(back && codeMode)) closePicker();
+      hideChip();
       return;
     }
     if (cur) {
