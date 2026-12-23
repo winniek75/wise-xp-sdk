@@ -1,10 +1,10 @@
 /**
  * WISE 生徒えらび（wise-student.js）
  *
- * 教室の共通パスワードでログインしたあと、名簿から自分の名前をえらび、
- * 誕生日（月・日）で本人かを確かめる。合っていれば、その端末の学習記録が本人のものになる。
+ * 教室の共通パスワードでログインしたあと、自分の名前をひらがなで入れて、
+ * 誕生日（月・日）をえらぶ。名簿と合えば、その端末の学習記録が本人のものになる。
  *
- * - 名簿と照合はサーバー（learning-report）だけが持つ。誕生日はこのページには届かない。
+ * - 名簿と照合はサーバー（learning-report）だけが持つ。名簿の一覧も誕生日も、このページには届かない。
  * - えらんだ生徒は localStorage の wise_student に、記録先は wise_xp_player_id に入る。
  * - 別ドメインのゲームへのリンクには ?wsp=記録先のID を付けて引きつぐ（wise-xp.js が受け取る）。
  */
@@ -97,6 +97,9 @@
     '.wst-b.y{background:#FDE047}.wst-b.g{background:#A7F3D0}.wst-b.p{background:#FBCFE8}.wst-b.c{background:#BAE6FD}' +
     '.wst-grid.d .wst-b{padding:8px 0;min-height:44px;font-size:16px;border-radius:12px}' +
     '.wst-b[disabled]{opacity:.5;cursor:default}' +
+    '.wst-in{display:block;width:100%;font:inherit;font-size:24px;font-weight:900;color:#1E1B4B;background:#fff;border:3px solid #1E1B4B;border-radius:14px;padding:12px 14px;margin:0 0 12px;text-align:center}' +
+    '.wst-in:focus{outline:4px solid #F59E0B;outline-offset:2px}' +
+    '.wst-go{display:block;width:100%;font-size:20px;background:#FDE047}' +
     '.wst-pick{display:flex;gap:8px;justify-content:center;align-items:center;margin:0 0 12px;font-size:20px;font-weight:900}' +
     '.wst-box{min-width:64px;text-align:center;background:#fff;border:3px dashed #1E1B4B;border-radius:12px;padding:6px 10px}' +
     '.wst-box.on{border-style:solid;background:#FDE047}' +
@@ -144,7 +147,7 @@
       chip.appendChild(button('', 'ちがう人', function () { forget(); del(LATER_KEY, 's'); tick(); }));
     } else if (mode === 'pick') {
       chip.appendChild(el('span', '', '🙂 だれかな？'));
-      chip.appendChild(button('', 'なまえをえらぶ', function () {
+      chip.appendChild(button('', 'なまえをいれる', function () {
         del(LATER_KEY, 's');
         var s = readSession();
         if (s) openPicker(s, true);
@@ -152,7 +155,7 @@
       }));
     } else {
       chip.appendChild(el('span', '', '🙂 だれかな？'));
-      var a = el('a', '', 'なまえをえらぶ');
+      var a = el('a', '', 'なまえをいれる');
       a.href = '/';
       chip.appendChild(a);
     }
@@ -160,41 +163,13 @@
   }
   function hideChip() { if (chip) { chip.remove(); chip = null; chipKey = ''; } }
 
-  // ---- 名前えらびの画面 ----
-  var back = null, roster = null, rosterAt = 0, loading = false, failAt = 0, failToken = '';
+  // ---- 名前を入れる画面 ----
+  var back = null, busy = false, typed = '';
   function closePicker() { if (back) { back.remove(); back = null; } }
 
   function openPicker(sess, byHand) {
-    if (back || loading) return;
-    if (byHand) { failAt = 0; failToken = ''; }
-    // 名簿は5分おぼえておく
-    if (roster && Date.now() - rosterAt < 300000 && roster.students.length) return drawNames(sess);
-    // うまくいかなかったあとは、すぐにはくり返さない。
-    // ログインが切れている（401）ときは、ログインしなおすまで待つ。ほかの失敗は1分おく。
-    if (failAt && (failToken ? failToken === sess.token : Date.now() - failAt < 60000)) return;
-    loading = true;
-    api({ action: 'student', op: 'roster', jwt: sess.token }).then(function (r) {
-      loading = false;
-      if (r.status !== 200 || !r.data.students) {
-        failAt = Date.now(); failToken = r.status === 401 ? sess.token : '';
-        if (byHand) drawTrouble(sess, 'S' + r.status);
-        tick();
-        return;
-      }
-      failAt = 0; failToken = '';
-      roster = r.data; rosterAt = Date.now();
-      // まだ名簿に誕生日が入っていないあいだは、何も出さない
-      if (!roster.students.length) {
-        set(LATER_KEY, 'empty', 's');
-        if (byHand) drawTrouble(sess, 'E0');
-        return;
-      }
-      if (!current() && readSession()) drawNames(sess);
-    }).catch(function () {
-      loading = false; failAt = Date.now(); failToken = '';
-      if (byHand) drawTrouble(sess, 'N0');
-      tick();
-    });
+    if (back) return;
+    drawName(sess, '');
   }
 
   function frame() {
@@ -203,42 +178,52 @@
     back = el('div', 'wst-back');
     back.setAttribute('role', 'dialog');
     back.setAttribute('aria-modal', 'true');
-    back.setAttribute('aria-label', 'なまえをえらぶ');
+    back.setAttribute('aria-label', 'なまえをいれる');
     var card = el('div', 'wst-card');
     back.appendChild(card);
     document.body.appendChild(back);
     return card;
   }
 
-  function drawNames(sess) {
+  function drawName(sess, message) {
     var card = frame();
     card.appendChild(el('h2', 'wst-h', 'だれが べんきょうする？'));
-    card.appendChild(el('p', 'wst-p', 'じぶんの なまえを おしてね'));
-    var groups = roster.classes.map(function (c) { return { name: c.name, list: roster.students.filter(function (s) { return s.class_id === c.id; }) }; });
-    var known = {};
-    roster.classes.forEach(function (c) { known[c.id] = true; });
-    groups.push({ name: groups.length ? 'そのほか' : '', list: roster.students.filter(function (s) { return !known[s.class_id]; }) });
-    var n = 0;
-    groups.forEach(function (g) {
-      if (!g.list.length) return;
-      if (g.name) card.appendChild(el('div', 'wst-cls', g.name));
-      var grid = el('div', 'wst-grid');
-      g.list.forEach(function (s) {
-        grid.appendChild(button('wst-b ' + COLORS[n++ % COLORS.length], s.name, function () { drawBirthday(sess, s, null, ''); }));
-      });
-      card.appendChild(grid);
+    card.appendChild(el('p', 'wst-p', 'じぶんの なまえを ひらがなで いれてね'));
+    var form = el('form');
+    var input = el('input', 'wst-in');
+    input.type = 'text';
+    input.value = typed;
+    input.placeholder = 'れい：わいず はなこ';
+    input.maxLength = 40;
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('autocapitalize', 'off');
+    input.setAttribute('spellcheck', 'false');
+    input.setAttribute('aria-label', 'なまえ（ひらがな）');
+    form.appendChild(input);
+    var go = el('button', 'wst-b wst-go', 'つぎへ →');
+    go.type = 'submit';
+    form.appendChild(go);
+    var msg = el('p', 'wst-msg', message || '');
+    msg.setAttribute('role', 'status');
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var v = input.value.normalize ? input.value.normalize('NFKC').trim() : input.value.trim();
+      if (!v) { msg.textContent = 'なまえを いれてね'; input.focus(); return; }
+      typed = v;
+      drawBirthday(sess, v, null, '');
     });
+    card.appendChild(form);
+    card.appendChild(msg);
     var foot = el('div', 'wst-foot');
     foot.appendChild(el('span', 'wst-l', ''));
-    foot.appendChild(button('wst-l', 'なまえが ないとき・あとでえらぶ', function () { set(LATER_KEY, '1', 's'); closePicker(); tick(); }));
+    foot.appendChild(button('wst-l', 'あとで いれる', function () { set(LATER_KEY, '1', 's'); closePicker(); tick(); }));
     card.appendChild(foot);
-    var first = card.querySelector('.wst-b');
-    if (first) first.focus();
+    setTimeout(function () { try { input.focus(); } catch (e) { /* 何もしない */ } }, 0);
   }
 
-  function drawBirthday(sess, s, month, message) {
+  function drawBirthday(sess, name, month, message) {
     var card = frame();
-    card.appendChild(el('h2', 'wst-h', s.name + ' さん'));
+    card.appendChild(el('h2', 'wst-h', name + ' さん'));
     card.appendChild(el('p', 'wst-p', month ? 'たんじょうびは なんにち？' : 'たんじょうびは なんがつ？'));
     var pick = el('div', 'wst-pick');
     pick.appendChild(el('span', 'wst-box' + (month ? ' on' : ''), month ? month + 'がつ' : '？がつ'));
@@ -250,32 +235,36 @@
     var max = month ? [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] : 12;
     for (var i = 1; i <= max; i++) (function (v) {
       grid.appendChild(button('wst-b ' + (month ? '' : COLORS[(v - 1) % COLORS.length]), String(v), function () {
-        if (!month) return drawBirthday(sess, s, v, '');
+        if (!month) return drawBirthday(sess, name, v, '');
         pick.lastChild.textContent = v + 'にち';
         pick.lastChild.className = 'wst-box on';
-        check(sess, s, month, v, grid, msg);
+        check(sess, name, month, v, grid, msg);
       }));
     })(i);
     card.appendChild(grid);
     card.appendChild(msg);
     var foot = el('div', 'wst-foot');
-    foot.appendChild(button('wst-l', '← なまえを えらびなおす', function () { drawNames(sess); }));
-    if (month) foot.appendChild(button('wst-l', 'つきを えらびなおす', function () { drawBirthday(sess, s, null, ''); }));
+    foot.appendChild(button('wst-l', '← なまえを なおす', function () { drawName(sess, ''); }));
+    if (month) foot.appendChild(button('wst-l', 'つきを えらびなおす', function () { drawBirthday(sess, name, null, ''); }));
     card.appendChild(foot);
     var first = grid.querySelector('.wst-b');
     if (first) first.focus();
   }
 
-  function check(sess, s, month, day, grid, msg) {
+  function check(sess, name, month, day, grid, msg) {
+    if (busy) return;
+    busy = true;
     var btns = grid.querySelectorAll('button');
     for (var i = 0; i < btns.length; i++) btns[i].disabled = true;
     msg.className = 'wst-msg';
     msg.textContent = 'たしかめているよ…';
     var live = readSession() || sess;
     var mmdd = ('0' + month).slice(-2) + ('0' + day).slice(-2);
-    api({ action: 'student', op: 'enter', jwt: live.token, student_id: s.id, mmdd: mmdd }).then(function (r) {
+    api({ action: 'student', op: 'find', jwt: live.token, name: name, mmdd: mmdd }).then(function (r) {
+      busy = false;
       if (r.status === 200 && r.data.student && UUID.test(r.data.student.player_id)) {
         var st = r.data.student;
+        typed = '';
         set(STUDENT_KEY, JSON.stringify({ id: st.id, name: st.name, player_id: st.player_id }));
         set(PLAYER_KEY, st.player_id);
         del(LATER_KEY, 's');
@@ -283,38 +272,28 @@
         msg.textContent = 'ようこそ、' + st.name + ' さん！';
         try { window.dispatchEvent(new CustomEvent('wise-student-change', { detail: st })); } catch (e) { /* 古いブラウザ */ }
         setTimeout(function () { closePicker(); tick(); }, 1100);
-      } else if (r.status === 401 && r.data.error === 'wrong') {
-        drawBirthday(sess, s, null, 'ちがうみたい。もういちど やってみよう（あと ' + r.data.left + ' かい）');
+      } else if (r.status === 401 && r.data.error === 'nomatch') {
+        drawName(sess, 'なまえか たんじょうびが ちがうみたい。もういちど やってみよう');
       } else if (r.status === 429) {
-        drawLocked(sess, s, r.data.wait_min || 10);
+        drawLocked(sess, r.data.error === 'too_many' ? 60 : (r.data.wait_min || 10));
       } else if (r.status === 401) {
-        drawBirthday(sess, s, null, 'ログインが きれたみたい。ページを ひらきなおしてね');
+        drawName(sess, 'ログインが きれたみたい。ページを ひらきなおしてね');
       } else {
-        drawBirthday(sess, s, null, 'うまく つながらなかったよ。もういちど やってみてね');
+        drawName(sess, 'うまく つながらなかったよ。もういちど やってみてね（S' + r.status + '）');
       }
     }).catch(function () {
-      drawBirthday(sess, s, null, 'うまく つながらなかったよ。もういちど やってみてね');
+      busy = false;
+      drawName(sess, 'うまく つながらなかったよ。もういちど やってみてね');
     });
   }
 
-  function drawTrouble(sess, code) {
-    var card = frame();
-    card.appendChild(el('h2', 'wst-h', code === 'E0' ? 'まだ なまえが ないよ' : 'めいぼを よみこめなかったよ'));
-    card.appendChild(el('p', 'wst-p', code === 'E0'
-      ? 'せんせいが なまえと たんじょうびを とうろくすると、ここに でてくるよ。'
-      : 'ページを ひらきなおして、もういちど ログインしてみてね。なおらないときは せんせいに つたえてね。（' + code + '）'));
-    var foot = el('div', 'wst-foot');
-    foot.appendChild(el('span', 'wst-l', ''));
-    foot.appendChild(button('wst-l', 'とじる', function () { set(LATER_KEY, '1', 's'); closePicker(); tick(); }));
-    card.appendChild(foot);
-  }
-
-  function drawLocked(sess, s, min) {
+  function drawLocked(sess, min) {
     var card = frame();
     card.appendChild(el('h2', 'wst-h', 'すこし おやすみ'));
-    card.appendChild(el('p', 'wst-p', s.name + ' さんは、あと ' + min + ' ぷんくらい えらべないよ。わからないときは せんせいに きいてね。'));
+    card.appendChild(el('p', 'wst-p', 'まちがいが つづいたので、あと ' + min + ' ぷんくらい まってね。わからないときは せんせいに きいてね。'));
     var foot = el('div', 'wst-foot');
-    foot.appendChild(button('wst-l', '← なまえを えらびなおす', function () { drawNames(sess); }));
+    foot.appendChild(button('wst-l', '← なまえを いれなおす', function () { drawName(sess, ''); }));
+    foot.appendChild(button('wst-l', 'とじる', function () { set(LATER_KEY, '1', 's'); closePicker(); tick(); }));
     card.appendChild(foot);
   }
 
