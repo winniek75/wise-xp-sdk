@@ -5,6 +5,7 @@
  * 自分の下の名前をひらがなで入れて（苗字つきでも通る）、誕生日（月・日）をえらぶ。名簿と合えば、その端末の学習記録が本人のものになる。
  * 教室コードは ?class=コード のリンクで開いても入る。WiseStudent.openCode() でも開ける。
  *
+ * - 名前の画面が自動で出るのは、教室のログインのあと1度だけ。あとは左下の名札から開く。
  * - 名簿と照合はサーバー（learning-report）だけが持つ。名簿の一覧も誕生日も、このページには届かない。
  * - えらんだ生徒は localStorage の wise_student に、記録先は wise_xp_player_id に入る。
  * - 別ドメインのゲームへのリンクには ?wsp=記録先のID を付けて引きつぐ（wise-xp.js が受け取る）。
@@ -19,7 +20,7 @@
   var AUTH_KEY = 'sb-nrkhfkxzfaycehaxfdek-auth-token';
   var STUDENT_KEY = 'wise_student';
   var PLAYER_KEY = 'wise_xp_player_id';
-  var LATER_KEY = 'wise_student_later';
+  var ASKED_KEY = 'wise_student_asked';
   var GAME_HOST = /-winniek75s-projects\.vercel\.app$/i;
   var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -37,6 +38,20 @@
   function toSess(v) {
     if (!v || !v.access_token || !v.user) return null;
     return { token: v.access_token, email: v.user.email || '', exp: (v.expires_at || 0) * 1000 };
+  }
+  /**
+   * 名前の画面を自動で出してよいログインなら、その番号を返す（だめなら ''）。
+   * - session_id はログインごとに変わり、ログインが続くあいだは同じ。1回のログインで1度だけ出すために使う。
+   * - 前からログインしたままの端末（更新ずみのトークン）では出さない。ログインの時刻 amr と発行の時刻 iat で見分ける。
+   */
+  function newLogin(sess) {
+    try {
+      var b = sess.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      var v = JSON.parse(atob(b + '==='.slice((b.length + 3) % 4)));
+      var at = 0;
+      (v.amr || []).forEach(function (m) { if (m && m.timestamp > at) at = m.timestamp; });
+      return v.session_id && at && v.iat - at < 60 ? String(v.session_id) : '';
+    } catch (e) { return ''; }
   }
   function hookPage() {
     if (hooked) return;
@@ -145,13 +160,12 @@
     chipKey = key;
     if (mode === 'who') {
       chip.appendChild(el('span', '', '🙂 ' + name + ' さん'));
-      chip.appendChild(button('', 'ちがう人', function () { var c = current(); forget(); del(LATER_KEY, 's'); if (c && c.via === 'code') openCode(c.code); tick(); }));
+      chip.appendChild(button('', 'ちがう人', function () { var c = current(); var s = readSession(); forget(); if (c && c.via === 'code') openCode(c.code); else if (s) openPicker(s); tick(); }));
     } else if (mode === 'pick') {
       chip.appendChild(el('span', '', '🙂 だれかな？'));
       chip.appendChild(button('', 'なまえをいれる', function () {
-        del(LATER_KEY, 's');
         var s = readSession();
-        if (s) openPicker(s, true);
+        if (s) openPicker(s);
         tick();
       }));
     } else {
@@ -168,7 +182,7 @@
   var back = null, busy = false, typed = '', codeMode = false;
   function closePicker() { if (back) { back.remove(); back = null; } }
 
-  function openPicker(sess, byHand) {
+  function openPicker(sess) {
     if (back) return;
     drawName(sess, '');
   }
@@ -219,7 +233,7 @@
     var foot = el('div', 'wst-foot');
     if (sess.code) foot.appendChild(button('wst-l', '← コードを いれなおす', function () { typed = ''; drawCode(''); }));
     else foot.appendChild(el('span', 'wst-l', ''));
-    foot.appendChild(button('wst-l', 'あとで いれる', function () { set(LATER_KEY, '1', 's'); closePicker(); tick(); }));
+    foot.appendChild(button('wst-l', 'あとで いれる', function () { closePicker(); tick(); }));
     card.appendChild(foot);
     setTimeout(function () { try { input.focus(); } catch (e) { /* 何もしない */ } }, 0);
   }
@@ -323,7 +337,6 @@
         if (sess.code) { saved.via = 'code'; saved.code = sess.code; }
         set(STUDENT_KEY, JSON.stringify(saved));
         set(PLAYER_KEY, st.player_id);
-        del(LATER_KEY, 's');
         msg.className = 'wst-msg ok';
         msg.textContent = 'ようこそ、' + st.name + ' さん！';
         try { window.dispatchEvent(new CustomEvent('wise-student-change', { detail: st })); } catch (e) { /* 古いブラウザ */ }
@@ -354,7 +367,7 @@
     card.appendChild(el('p', 'wst-p', 'まちがいが つづいたので、あと ' + min + ' ぷんくらい まってね。わからないときは せんせいに きいてね。'));
     var foot = el('div', 'wst-foot');
     foot.appendChild(button('wst-l', '← なまえを いれなおす', function () { drawName(sess, ''); }));
-    foot.appendChild(button('wst-l', 'とじる', function () { set(LATER_KEY, '1', 's'); closePicker(); tick(); }));
+    foot.appendChild(button('wst-l', 'とじる', function () { closePicker(); tick(); }));
     card.appendChild(foot);
   }
   function openCode(code) {
@@ -426,7 +439,9 @@
     var fresh = sess.exp > Date.now() + 10000;
     // まだ名前をえらんでいない生徒には、いつも名札を出しておく（押すと名前えらびが開く）
     showChip(fresh || window.location.pathname === '/' ? 'pick' : 'home');
-    if (fresh && !get(LATER_KEY, 's')) openPicker(sess);
+    // 名前の画面が自動で出るのは、ログインのあと1度だけ。サイトを開いただけでは出さない
+    var id = fresh ? newLogin(sess) : '';
+    if (id && document.visibilityState !== 'hidden' && get(ASKED_KEY) !== id) { set(ASKED_KEY, id); openPicker(sess); }
   }
 
   window.WiseStudent = { current: current, gameUrl: gameUrl, refresh: tick, openCode: openCode };
