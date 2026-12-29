@@ -8,6 +8,8 @@
  * - 名前の画面が自動で出るのは、教室のログインのあと1度だけ。あとは左下の名札から開く。
  * - 名簿と照合はサーバー（learning-report）だけが持つ。名簿の一覧も誕生日も、このページには届かない。
  * - えらんだ生徒は localStorage の wise_student に、記録先は wise_xp_player_id に入る。
+ * - 先生が出した宿題があれば、左下の名札に「しゅくだい」ボタンを出す。ページに <div data-wise-homework></div> があれば、そこにも一覧を出す。
+ *   どこまで進んだかは、サーバーがゲームの記録から数える（wise-xp.js の reportGame など）。
  * - 別ドメインのゲームへのリンクには ?wsp=記録先のID を付けて引きつぐ（wise-xp.js が受け取る）。
  */
 (function () {
@@ -126,7 +128,22 @@
     '.wst-chip{position:fixed;left:10px;bottom:10px;z-index:2147482000;display:flex;align-items:center;gap:8px;background:#FDE047;color:#1E1B4B;border:3px solid #1E1B4B;border-radius:999px;box-shadow:0 3px 0 #1E1B4B;padding:5px 6px 5px 12px;font-family:"Hiragino Maru Gothic ProN","Zen Maru Gothic","M PLUS Rounded 1c","Hiragino Sans",sans-serif;font-size:14px;font-weight:900;max-width:calc(100vw - 20px);line-height:1.2}' +
     '.wst-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
     '.wst-chip button,.wst-chip a{appearance:none;font:inherit;font-size:12px;font-weight:900;color:#1E1B4B;background:#fff;border:2px solid #1E1B4B;border-radius:999px;padding:5px 10px;cursor:pointer;text-decoration:none;white-space:nowrap}' +
-    '@media print{.wst-chip,.wst-back{display:none}}';
+    '.wst-chip .wst-hw{background:#EA2478;color:#fff}.wst-chip .wst-hw.done{background:#047857}' +
+    '.wst-home{box-sizing:border-box;max-width:680px;margin:18px auto;padding:18px 16px;background:#FFFBEB;color:#1E1B4B;border:4px solid #1E1B4B;border-radius:26px;box-shadow:0 8px 0 #1E1B4B;font-family:"Hiragino Maru Gothic ProN","Zen Maru Gothic","M PLUS Rounded 1c","Hiragino Sans",sans-serif;text-align:left}' +
+    '.wst-home *{box-sizing:border-box}' +
+    '.wst-hws{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:10px}' +
+    '.wst-hws li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;background:#fff;border:3px solid #1E1B4B;border-radius:18px;padding:12px 14px;margin:0}' +
+    '.wst-hws li.ok{background:#D1FAE5}' +
+    '.wst-hws b{font-size:18px;font-weight:900;line-height:1.35}' +
+    '.wst-hws small{display:block;font-size:14px;font-weight:700;line-height:1.5;color:#1E1B4B}' +
+    '.wst-hws small.due{color:#BE123C;font-weight:900}' +
+    '.wst-go2{font-size:16px;font-weight:900;color:#fff;background:#EA2478;border-radius:999px;padding:12px 18px;text-decoration:none;white-space:nowrap;line-height:1.2}' +
+    '.wst-go2.again{background:#fff;color:#1E1B4B;border:2px solid #1E1B4B;padding:10px 16px}' +
+    '.wst-go2:focus-visible{outline:4px solid #F59E0B;outline-offset:2px}' +
+    '.wst-bar{grid-column:1/-1;display:flex;align-items:center;gap:10px;font-size:14px;font-weight:900}' +
+    '.wst-bar i{flex:1;height:14px;border-radius:999px;background:#E5E7EB;overflow:hidden}' +
+    '.wst-bar i u{display:block;height:100%;background:#10B981;border-radius:999px}' +
+    '@media print{.wst-chip,.wst-back,.wst-home{display:none}}';
   var COLORS = ['y', 'g', 'p', 'c'];
 
   function el(tag, cls, text) {
@@ -152,7 +169,8 @@
   // ---- 下のすみの名札 ----
   var chip = null, chipKey = '';
   function showChip(mode, name) {
-    var key = mode + ':' + (name || '');
+    var hw = mode === 'who' && homework.length ? homework.filter(function (h) { return !h.ok; }).length : -1;
+    var key = mode + ':' + (name || '') + ':' + hw;
     if (chip && chipKey === key) return;
     hideChip();
     ensureCss();
@@ -160,6 +178,7 @@
     chipKey = key;
     if (mode === 'who') {
       chip.appendChild(el('span', '', '🙂 ' + name + ' さん'));
+      if (hw >= 0) chip.appendChild(button('wst-hw' + (hw ? '' : ' done'), hw ? 'しゅくだい ' + hw : 'しゅくだい ◎', openHomework));
       chip.appendChild(button('', 'ちがう人', function () { var c = current(); var s = readSession(); forget(); if (c && c.via === 'code') openCode(c.code); else if (s) openPicker(s); tick(); }));
     } else if (mode === 'pick') {
       chip.appendChild(el('span', '', '🙂 だれかな？'));
@@ -178,6 +197,105 @@
   }
   function hideChip() { if (chip) { chip.remove(); chip = null; chipKey = ''; } }
 
+  // ---- 宿題 ----
+  var homework = [], hwFor = '', hwAt = 0, hwBusy = false, hwSeq = 0;
+  /** いまの生徒の宿題を読む。5分ごと、またはページに戻ってきたときに読み直す */
+  function loadHomework(cur) {
+    if (hwFor !== cur.id) {
+      hwFor = cur.id; hwAt = 0; hwBusy = false; hwSeq++; homework = []; drawHomework();
+      // ほかのページ（ゲーム）から来たばかりのときは、記録が届くのを待ってもう1度
+      if (document.referrer) setTimeout(function () { if (hwFor) { hwAt = 0; tick(); } }, 4000);
+    }
+    if (hwBusy || document.visibilityState === 'hidden' || Date.now() - hwAt < 300000) return;
+    hwBusy = true;
+    var seq = ++hwSeq;
+    api({ action: 'student', op: 'homework', student_id: cur.id, player_id: cur.player_id }).then(function (r) {
+      if (seq !== hwSeq) return;
+      hwBusy = false; hwAt = Date.now();
+      // 読めなかったときは、前に読めた宿題をそのまま出しておく
+      if (r.status === 200 && Array.isArray(r.data.homework)) { homework = r.data.homework; drawHomework(); tick(); }
+    }).catch(function () { if (seq === hwSeq) { hwBusy = false; hwAt = Date.now(); } });
+  }
+  function clearHomework() { if (hwFor) { hwFor = ''; hwSeq++; hwBusy = false; homework = []; drawHomework(); } }
+  /** ゲームから戻ってきたら読み直す。記録が届くのが少しおくれることがあるので、4秒後にもう1度 */
+  function refreshHomework() {
+    if (!hwFor) return;
+    hwAt = 0; tick();
+    setTimeout(function () { if (hwFor) { hwAt = 0; tick(); } }, 4000);
+  }
+  function dueText(due) {
+    var p = String(due).split('-');
+    var today = Math.floor((Date.now() + 32400000) / 86400000); // 日本時間の何日目
+    var left = Math.floor(Date.UTC(+p[0], p[1] - 1, +p[2]) / 86400000) - today;
+    var day = '日月火水木金土'.charAt(new Date(Date.UTC(+p[0], p[1] - 1, +p[2])).getUTCDay());
+    return { text: left <= 0 ? 'きょうまで' : left === 1 ? 'あしたまで' : (+p[1]) + 'がつ' + (+p[2]) + 'にち（' + day + '）まで', soon: left <= 1 };
+  }
+  function homeworkList() {
+    var ul = el('ul', 'wst-hws');
+    // まだのものを先に
+    homework.slice().sort(function (a, b) { return (a.ok ? 1 : 0) - (b.ok ? 1 : 0); }).forEach(function (h) {
+      var unit = h.unit === 'minutes' ? 'ふん' : 'かい';
+      var done = Math.min(h.done || 0, h.amount), due = dueText(h.due_on);
+      var li = el('li', h.ok ? 'ok' : '');
+      var tx = el('div');
+      tx.appendChild(el('b', '', h.name));
+      tx.appendChild(el('small', '', h.amount + unit + ' やろう' + (h.unit === 'times' && h.round ? '（' + h.round + 'もんで 1かい）' : '')));
+      if (h.note) tx.appendChild(el('small', '', 'せんせいから：' + h.note));
+      tx.appendChild(el('small', due.soon && !h.ok ? 'due' : '', due.text));
+      li.appendChild(tx);
+      var a = el('a', 'wst-go2' + (h.ok ? ' again' : ''), h.ok ? 'もういちど' : 'あそぶ');
+      a.href = '/learn/play/?g=' + encodeURIComponent(h.game_id);
+      a.setAttribute('aria-label', h.name + 'を ' + a.textContent);
+      li.appendChild(a);
+      var bar = el('div', 'wst-bar'), i = el('i'), u = el('u');
+      u.style.width = Math.round(done / h.amount * 100) + '%';
+      i.appendChild(u); bar.appendChild(i);
+      bar.appendChild(el('span', '', h.ok ? '◎ できた！' : done + ' / ' + h.amount + unit));
+      li.appendChild(bar);
+      ul.appendChild(li);
+    });
+    return ul;
+  }
+  function homeworkLead() {
+    var left = homework.filter(function (h) { return !h.ok; }).length;
+    return left ? 'あと ' + left + 'こ' : 'ぜんぶ できたよ！ すごい！';
+  }
+  /** ページの中の一覧（<div data-wise-homework></div> のところ） */
+  function drawHomework() {
+    // 名札から開いた一覧が出ていれば、それも新しくする
+    var open = back && back.querySelector('.wst-hws');
+    if (open && homework.length) {
+      open.parentNode.querySelector('.wst-p').textContent = homeworkLead();
+      open.parentNode.replaceChild(homeworkList(), open);
+    } else if (open) closePicker();
+    var spots = document.querySelectorAll('[data-wise-homework]');
+    for (var i = 0; i < spots.length; i++) {
+      spots[i].textContent = '';
+      if (!homework.length) continue;
+      ensureCss();
+      var box = el('section', 'wst-home');
+      box.setAttribute('aria-label', 'しゅくだい');
+      box.appendChild(el('h2', 'wst-h', 'しゅくだい'));
+      box.appendChild(el('p', 'wst-p', homeworkLead())).style.margin = '0';
+      box.appendChild(homeworkList());
+      spots[i].appendChild(box);
+    }
+  }
+  /** 名札のボタンから開く一覧 */
+  function openHomework() {
+    var card = frame('しゅくだい');
+    card.appendChild(el('h2', 'wst-h', 'しゅくだい'));
+    card.appendChild(el('p', 'wst-p', homeworkLead())).style.margin = '0';
+    card.appendChild(homeworkList());
+    var foot = el('div', 'wst-foot');
+    foot.appendChild(el('span', 'wst-l', ''));
+    var close = button('wst-l', 'とじる', function () { closePicker(); tick(); });
+    foot.appendChild(close);
+    card.appendChild(foot);
+    close.focus();
+    refreshHomework();
+  }
+
   // ---- 名前を入れる画面 ----
   var back = null, busy = false, typed = '', codeMode = false;
   function closePicker() { if (back) { back.remove(); back = null; } }
@@ -187,13 +305,13 @@
     drawName(sess, '');
   }
 
-  function frame() {
+  function frame(label) {
     ensureCss();
     closePicker();
     back = el('div', 'wst-back');
     back.setAttribute('role', 'dialog');
     back.setAttribute('aria-modal', 'true');
-    back.setAttribute('aria-label', 'なまえをいれる');
+    back.setAttribute('aria-label', label || 'なまえをいれる');
     var card = el('div', 'wst-card');
     back.appendChild(card);
     document.body.appendChild(back);
@@ -419,10 +537,12 @@
     // 教室コードで入った生徒は、ログインしていなくても そのまま
     if (cur && cur.via === 'code') {
       if (get(PLAYER_KEY) !== cur.player_id) set(PLAYER_KEY, cur.player_id);
-      if (!back) showChip('who', cur.name);
+      loadHomework(cur);
+      showChip('who', cur.name);
       return;
     }
     if (!isStudent) {
+      clearHomework();
       // ログアウトしたら、次の人の記録がまざらないように忘れる
       if (cur) forget();
       // 教室コードで入っているとちゅうの画面は、とじない
@@ -432,9 +552,11 @@
     }
     if (cur) {
       if (get(PLAYER_KEY) !== cur.player_id) set(PLAYER_KEY, cur.player_id);
-      if (!back) showChip('who', cur.name);
+      loadHomework(cur);
+      showChip('who', cur.name);
       return;
     }
+    clearHomework();
     if (back) { hideChip(); return; }
     var fresh = sess.exp > Date.now() + 10000;
     // まだ名前をえらんでいない生徒には、いつも名札を出しておく（押すと名前えらびが開く）
@@ -456,5 +578,6 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tick);
   else tick();
   setInterval(tick, 1500);
-  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') tick(); });
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { tick(); refreshHomework(); } });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) refreshHomework(); });
 })();
